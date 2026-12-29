@@ -1,0 +1,855 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // PILLAR 0: Global Safety Net (Default Deny Catch-All)
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // PHASE 3: Hardened Global Primitives (No Client Claims)
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true && request.auth.token.email is string;
+    }
+
+    function authEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && authEmail() == 'fernoxxo@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isGuard() {
+      return isVerified() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'guard';
+    }
+
+    function isCondoMember() {
+      return isAdmin() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid))
+      );
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalId(data, field) {
+      return !(field in data) || isValidId(data[field]);
+    }
+
+    function isValidMonth(val) {
+      return val in [
+        'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+        'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
+      ];
+    }
+
+    function isValidRole(val) {
+      return val in ['admin', 'resident', 'guard'];
+    }
+
+    function hasPendingMatchingInvite(inviteId) {
+      return isValidId(inviteId) &&
+        exists(/databases/$(database)/documents/invitations/$(inviteId)) &&
+        get(/databases/$(database)/documents/invitations/$(inviteId)).data.email.lower() == authEmail() &&
+        get(/databases/$(database)/documents/invitations/$(inviteId)).data.status == 'pending' &&
+        getAfter(/databases/$(database)/documents/invitations/$(inviteId)).data.status == 'claimed' &&
+        getAfter(/databases/$(database)/documents/invitations/$(inviteId)).data.claimedByUid == request.auth.uid;
+    }
+
+    function hasMatchingLegacyUser(legacyId) {
+      return isValidId(legacyId) &&
+        legacyId != request.auth.uid &&
+        exists(/databases/$(database)/documents/users/$(legacyId)) &&
+        get(/databases/$(database)/documents/users/$(legacyId)).data.email.lower() == authEmail() &&
+        !existsAfter(/databases/$(database)/documents/users/$(legacyId));
+    }
+
+    // =========================================================================
+    // PILLAR 2: Validation Blueprints (Synchronized with firebase-blueprint.json)
+    // =========================================================================
+
+    function isValidAdminRole(data) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'grantedBy', 'invitationId', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        isValidId(data.grantedBy) &&
+        isValidOptionalId(data, 'invitationId') &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidInvitation(data) {
+      return data.keys().hasAll([
+          'email', 'name', 'lastName', 'role', 'livesInCondo',
+          'isTreasurer', 'isOnDuty', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'email', 'name', 'lastName', 'role', 'phone', 'unitNumber', 'shift',
+          'livesInCondo', 'isTreasurer', 'isOnDuty', 'status', 'claimedByUid',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.lastName is string && data.lastName.size() <= 100 &&
+        isValidRole(data.role) &&
+        isValidOptionalString(data, 'phone', 30) &&
+        isValidOptionalString(data, 'unitNumber', 30) &&
+        isValidOptionalString(data, 'shift', 40) &&
+        data.livesInCondo is bool &&
+        data.isTreasurer is bool &&
+        data.isOnDuty is bool &&
+        data.status in ['pending', 'claimed'] &&
+        (!('claimedByUid' in data) || data.claimedByUid == null || isValidId(data.claimedByUid)) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'email', 'name', 'lastName', 'role',
+          'isOnDuty', 'livesInCondo', 'isTreasurer', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'name', 'lastName', 'role',
+          'isOnDuty', 'phone', 'unitNumber', 'livesInCondo',
+          'isTreasurer', 'signatureUrl', 'photoUrl',
+          'invitationId', 'profileDocId', 'activeSessionId',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.lastName is string && data.lastName.size() <= 100 &&
+        isValidRole(data.role) &&
+        data.isOnDuty is bool &&
+        data.livesInCondo is bool &&
+        data.isTreasurer is bool &&
+        isValidOptionalString(data, 'phone', 30) &&
+        isValidOptionalString(data, 'unitNumber', 30) &&
+        isValidOptionalString(data, 'signatureUrl', 250000) &&
+        isValidOptionalString(data, 'photoUrl', 2048) &&
+        isValidOptionalId(data, 'invitationId') &&
+        isValidOptionalId(data, 'profileDocId') &&
+        isValidOptionalId(data, 'activeSessionId') &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCar(car) {
+      return car is map &&
+        car.keys().hasAll(['brand', 'year', 'color', 'plates']) &&
+        car.keys().hasOnly(['brand', 'year', 'color', 'plates']) &&
+        car.brand is string && car.brand.size() >= 1 && car.brand.size() <= 60 &&
+        car.year is string && car.year.size() >= 1 && car.year.size() <= 10 &&
+        car.color is string && car.color.size() >= 1 && car.color.size() <= 40 &&
+        car.plates is string && car.plates.size() >= 1 && car.plates.size() <= 24;
+    }
+
+    function isValidCarsList(cars) {
+      return cars is list &&
+        cars.size() <= 5 &&
+        (cars.size() < 1 || isValidCar(cars[0])) &&
+        (cars.size() < 2 || isValidCar(cars[1])) &&
+        (cars.size() < 3 || isValidCar(cars[2])) &&
+        (cars.size() < 4 || isValidCar(cars[3])) &&
+        (cars.size() < 5 || isValidCar(cars[4]));
+    }
+
+    function isValidResident(data) {
+      return data.keys().hasAll([
+          'userId', 'name', 'email', 'phone', 'unitNumber', 'cars', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'name', 'email', 'phone', 'unitNumber', 'cars', 'photoUrl', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.userId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.phone is string && data.phone.size() <= 30 &&
+        data.unitNumber is string && data.unitNumber.size() >= 1 && data.unitNumber.size() <= 30 &&
+        isValidCarsList(data.cars) &&
+        isValidOptionalString(data, 'photoUrl', 2048) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDirectoryEntry(data) {
+      return data.keys().hasAll(['residentId', 'name', 'unitNumber', 'updatedAt']) &&
+        data.keys().hasOnly(['residentId', 'name', 'unitNumber', 'updatedAt']) &&
+        isValidId(data.residentId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+        data.unitNumber is string && data.unitNumber.size() >= 1 && data.unitNumber.size() <= 30 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGuard(data) {
+      return data.keys().hasAll(['userId', 'name', 'workPhone', 'shift', 'isOnDuty', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['userId', 'name', 'workPhone', 'shift', 'isOnDuty', 'createdAt', 'updatedAt']) &&
+        isValidId(data.userId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+        data.workPhone is string && data.workPhone.size() <= 30 &&
+        data.shift is string && data.shift.size() >= 1 && data.shift.size() <= 40 &&
+        data.isOnDuty is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll([
+          'residentId', 'residentEmail', 'residentName', 'amount', 'month', 'year',
+          'status', 'paymentMethod', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'residentId', 'residentEmail', 'residentName', 'residentPhone', 'amount', 'month', 'year',
+          'status', 'paymentMethod', 'receiptUrl', 'description', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.residentId) &&
+        data.residentEmail is string && data.residentEmail.size() >= 3 && data.residentEmail.size() <= 200 &&
+        data.residentName is string && data.residentName.size() >= 1 && data.residentName.size() <= 160 &&
+        isValidOptionalString(data, 'residentPhone', 30) &&
+        data.amount is number && data.amount > 0 && data.amount <= 1000000 &&
+        isValidMonth(data.month) &&
+        data.year is string && data.year.size() == 4 && data.year.matches('^20[2-9][0-9]$') &&
+        data.status in ['pending', 'paid'] &&
+        data.paymentMethod is string && data.paymentMethod.size() >= 1 && data.paymentMethod.size() <= 60 &&
+        isValidOptionalString(data, 'receiptUrl', 250000) &&
+        isValidOptionalString(data, 'description', 300) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidExpense(data) {
+      return data.keys().hasAll([
+          'concept', 'amount', 'month', 'year', 'expenseDate', 'createdBy', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'concept', 'description', 'amount', 'month', 'year', 'expenseDate', 'createdBy', 'createdAt'
+        ]) &&
+        data.concept is string && data.concept.size() >= 1 && data.concept.size() <= 160 &&
+        isValidOptionalString(data, 'description', 400) &&
+        data.amount is number && data.amount > 0 && data.amount <= 1000000 &&
+        isValidMonth(data.month) &&
+        data.year is int && data.year >= 2020 && data.year <= 2099 &&
+        data.expenseDate is string && data.expenseDate.size() == 10 &&
+        data.expenseDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidConcept(data) {
+      return data.keys().hasAll(['name', 'type', 'createdBy', 'createdAt']) &&
+        data.keys().hasOnly(['name', 'type', 'createdBy', 'createdAt']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.type in ['income', 'expense'] &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidVisitor(data) {
+      return data.keys().hasAll([
+          'residentId', 'residentEmail', 'name', 'carBrand', 'carModel', 'carColor',
+          'carPlates', 'entryAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'residentId', 'residentEmail', 'name', 'carBrand', 'carModel', 'carColor',
+          'carPlates', 'entryAt', 'exitAt', 'guardId', 'guardName',
+          'idImageUrl', 'comments', 'unitNumber', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.residentId) &&
+        data.residentEmail is string && data.residentEmail.size() >= 3 && data.residentEmail.size() <= 200 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+        data.carBrand is string && data.carBrand.size() >= 1 && data.carBrand.size() <= 60 &&
+        data.carModel is string && data.carModel.size() <= 60 &&
+        data.carColor is string && data.carColor.size() <= 40 &&
+        data.carPlates is string && data.carPlates.size() >= 1 && data.carPlates.size() <= 24 &&
+        data.entryAt is string && data.entryAt.size() >= 10 && data.entryAt.size() <= 40 &&
+        (!('exitAt' in data) || data.exitAt == null || (data.exitAt is string && data.exitAt.size() >= 10 && data.exitAt.size() <= 40)) &&
+        (!('guardId' in data) || isValidId(data.guardId)) &&
+        isValidOptionalString(data, 'guardName', 160) &&
+        isValidOptionalString(data, 'idImageUrl', 250000) &&
+        isValidOptionalString(data, 'comments', 300) &&
+        isValidOptionalString(data, 'unitNumber', 30) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll([
+          'title', 'description', 'status', 'createdBy', 'authorRole', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title', 'description', 'imageUrl', 'status', 'createdBy', 'authorRole', 'createdAt', 'updatedAt'
+        ]) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 1500 &&
+        isValidOptionalString(data, 'imageUrl', 250000) &&
+        data.status in ['pending', 'resolved'] &&
+        isValidId(data.createdBy) &&
+        isValidRole(data.authorRole) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTreasurySettings(data) {
+      return data.keys().hasAll([
+          'treasurerUserId', 'treasurerName', 'associationName', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'treasurerUserId', 'treasurerName', 'signatureUrl', 'associationName', 'updatedBy', 'updatedAt'
+        ]) &&
+        isValidId(data.treasurerUserId) &&
+        data.treasurerName is string && data.treasurerName.size() >= 1 && data.treasurerName.size() <= 160 &&
+        isValidOptionalString(data, 'signatureUrl', 250000) &&
+        data.associationName is string && data.associationName.size() >= 1 && data.associationName.size() <= 200 &&
+        isValidId(data.updatedBy) &&
+        data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // COLLECTION 1: /admins/{userId}
+    // =========================================================================
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isValidAdminRole(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().grantedBy == request.auth.uid
+          ) ||
+          (
+            // Invited admin claiming their pre-assigned admin role atomically
+            isOwner(userId) &&
+            incoming().email.lower() == authEmail() &&
+            ('invitationId' in incoming()) &&
+            hasPendingMatchingInvite(incoming().invitationId) &&
+            get(/databases/$(database)/documents/invitations/$(incoming().invitationId)).data.role == 'admin' &&
+            incoming().grantedBy == get(/databases/$(database)/documents/invitations/$(incoming().invitationId)).data.createdBy
+          ) ||
+          (
+            // Legacy pre-registered admin profile claiming their admin role atomically
+            isOwner(userId) &&
+            incoming().email.lower() == authEmail() &&
+            ('invitationId' in incoming()) &&
+            hasMatchingLegacyUser(incoming().invitationId) &&
+            get(/databases/$(database)/documents/users/$(incoming().invitationId)).data.role == 'admin' &&
+            exists(/databases/$(database)/documents/admins/$(incoming().invitationId))
+          )
+        );
+
+      allow update: if false;
+      allow delete: if isValidId(userId) && (
+        (isAdmin() && userId != request.auth.uid) ||
+        (
+          isVerified() &&
+          userId != request.auth.uid &&
+          existing().email.lower() == authEmail() &&
+          existsAfter(/databases/$(database)/documents/admins/$(request.auth.uid))
+        )
+      );
+    }
+
+    // =========================================================================
+    // COLLECTION 2: /invitations/{emailKey} (Admin-Assigned Pre-Registrations)
+    // =========================================================================
+    match /invitations/{emailKey} {
+      allow get: if isValidId(emailKey) && (
+        isAdmin() ||
+        (isVerified() && existing().email.lower() == authEmail())
+      );
+      allow list: if isAdmin() || (
+        isVerified() && (existing().email == authEmail() || existing().email == request.auth.token.email)
+      );
+
+      allow create: if isVerified() &&
+        isValidId(emailKey) &&
+        isValidInvitation(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerified() &&
+        isValidId(emailKey) &&
+        isValidInvitation(incoming()) &&
+        incoming().email == existing().email &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            // Terminal State Lock: once claimed, invited user cannot modify invitation
+            existing().status == 'pending' &&
+            existing().email.lower() == authEmail() &&
+            incoming().status == 'claimed' &&
+            incoming().claimedByUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedByUid', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(emailKey) && isAdmin();
+    }
+
+    // =========================================================================
+    // COLLECTION 3: /users/{userId} (Strict Admin-Assigned Role + Single Session)
+    // =========================================================================
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (
+        isOwner(userId) ||
+        isAdmin() ||
+        (isVerified() && existing().email.lower() == authEmail())
+      );
+      allow list: if isAdmin() || (
+        isVerified() && (existing().email == authEmail() || existing().email == request.auth.token.email)
+      );
+
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            // Non-admin can ONLY create their profile by claiming an Admin-created invitation
+            // with the EXACT role, livesInCondo, and isTreasurer assigned by the Administrator
+            isOwner(userId) &&
+            incoming().email.lower() == authEmail() &&
+            ('invitationId' in incoming()) &&
+            hasPendingMatchingInvite(incoming().invitationId) &&
+            incoming().role == get(/databases/$(database)/documents/invitations/$(incoming().invitationId)).data.role &&
+            incoming().isTreasurer == get(/databases/$(database)/documents/invitations/$(incoming().invitationId)).data.isTreasurer &&
+            incoming().livesInCondo == get(/databases/$(database)/documents/invitations/$(incoming().invitationId)).data.livesInCondo
+          ) ||
+          (
+            // Atomic claim of a legacy pre-registered /users/{legacyId} profile created by Admin
+            isOwner(userId) &&
+            incoming().email.lower() == authEmail() &&
+            ('invitationId' in incoming()) &&
+            hasMatchingLegacyUser(incoming().invitationId) &&
+            incoming().role == get(/databases/$(database)/documents/users/$(incoming().invitationId)).data.role &&
+            incoming().isTreasurer == get(/databases/$(database)/documents/users/$(incoming().invitationId)).data.isTreasurer &&
+            incoming().livesInCondo == get(/databases/$(database)/documents/users/$(incoming().invitationId)).data.livesInCondo
+          )
+        );
+
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().isTreasurer == existing().isTreasurer &&
+            incoming().isOnDuty == existing().isOnDuty &&
+            incoming().livesInCondo == existing().livesInCondo &&
+            incoming().email == existing().email &&
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['activeSessionId', 'updatedAt'])
+            )
+          ) ||
+          (
+            isGuard() &&
+            isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().isTreasurer == existing().isTreasurer &&
+            incoming().livesInCondo == existing().livesInCondo &&
+            incoming().email == existing().email &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['isOnDuty', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(userId) && (
+        (isAdmin() && userId != request.auth.uid) ||
+        (
+          // Atomic cleanup of legacy pre-registered profile upon claiming into /users/{uid}
+          isVerified() &&
+          userId != request.auth.uid &&
+          existing().email.lower() == authEmail() &&
+          existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
+        )
+      );
+    }
+
+    // =========================================================================
+    // COLLECTION 4: /residents/{residentId} (Owner, Guard, or Admin)
+    // =========================================================================
+    match /residents/{residentId} {
+      allow get: if isValidId(residentId) && (
+        isAdmin() ||
+        isGuard() ||
+        (isVerified() && (existing().userId == request.auth.uid || existing().email == authEmail()))
+      );
+      allow list: if isAdmin() || isGuard() || (
+        isVerified() && (existing().userId == request.auth.uid || existing().email == authEmail())
+      );
+
+      allow create: if isVerified() &&
+        isValidId(residentId) &&
+        isValidResident(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerified() &&
+        isValidId(residentId) &&
+        isValidResident(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            // Owner updating their own contact & vehicle data
+            (existing().userId == request.auth.uid || existing().email == authEmail()) &&
+            incoming().userId == existing().userId &&
+            incoming().email == existing().email &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'cars', 'updatedAt'])
+          ) ||
+          (
+            // Claiming pre-registered resident doc on first login (binds userId to Auth UID)
+            existing().email == authEmail() &&
+            incoming().email == existing().email &&
+            incoming().userId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['userId', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(residentId) && isAdmin();
+    }
+
+    // =========================================================================
+    // COLLECTION 5: /directory/{residentId} (Non-PII Public Condo Directory)
+    // =========================================================================
+    match /directory/{residentId} {
+      allow get: if isValidId(residentId) && isCondoMember();
+      allow list: if isCondoMember() && existing().unitNumber is string;
+
+      allow create: if isVerified() &&
+        isValidId(residentId) &&
+        isValidDirectoryEntry(incoming()) &&
+        incoming().residentId == residentId &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/residents/$(residentId)) &&
+        isAdmin();
+
+      allow update: if isVerified() &&
+        isValidId(residentId) &&
+        isValidDirectoryEntry(incoming()) &&
+        incoming().residentId == existing().residentId &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow delete: if isValidId(residentId) && isAdmin();
+    }
+
+    // =========================================================================
+    // COLLECTION 6: /guards/{guardId} (Gatehouse Roster, No Personal Email)
+    // =========================================================================
+    match /guards/{guardId} {
+      allow get: if isValidId(guardId) && (
+        isAdmin() ||
+        (isVerified() && (existing().isOnDuty == true || existing().userId == request.auth.uid))
+      );
+      allow list: if isAdmin() ||
+        (isVerified() && (existing().isOnDuty == true || existing().userId == request.auth.uid));
+
+      allow create: if isVerified() &&
+        isValidId(guardId) &&
+        isValidGuard(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerified() &&
+        isValidId(guardId) &&
+        isValidGuard(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isGuard() &&
+            existing().userId == request.auth.uid &&
+            incoming().userId == existing().userId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['isOnDuty', 'updatedAt'])
+          ) ||
+          (
+            // Claiming pre-registered guard record on first login via matching invitation
+            hasPendingMatchingInvite(guardId) &&
+            get(/databases/$(database)/documents/invitations/$(guardId)).data.role == 'guard' &&
+            incoming().userId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['userId', 'updatedAt'])
+          ) ||
+          (
+            // Claiming legacy pre-registered guard record via matching legacy user profile
+            hasMatchingLegacyUser(guardId) &&
+            get(/databases/$(database)/documents/users/$(guardId)).data.role == 'guard' &&
+            incoming().userId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['userId', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(guardId) && isAdmin();
+    }
+
+    // =========================================================================
+    // COLLECTION 7: /payments/{paymentId} (Owner Scoped + Terminal State Lock)
+    // =========================================================================
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && (
+        isAdmin() ||
+        (isVerified() && (existing().residentId == request.auth.uid || existing().residentEmail == authEmail()))
+      );
+      allow list: if isAdmin() || (
+        isVerified() && (existing().residentId == request.auth.uid || existing().residentEmail == authEmail())
+      );
+
+      allow create: if isVerified() &&
+        isValidId(paymentId) &&
+        isValidPayment(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            incoming().residentId == request.auth.uid &&
+            incoming().residentEmail == authEmail() &&
+            incoming().status == 'pending' &&
+            exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          )
+        );
+
+      allow update: if isVerified() &&
+        isValidId(paymentId) &&
+        isValidPayment(incoming()) &&
+        incoming().residentId == existing().residentId &&
+        incoming().residentEmail == existing().residentEmail &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            // Terminal State Lock: paid payments are immutable for non-admins
+            existing().status == 'pending' &&
+            (existing().residentId == request.auth.uid || existing().residentEmail == authEmail()) &&
+            incoming().status == 'pending' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['receiptUrl', 'description', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(paymentId) && isAdmin();
+    }
+
+    // =========================================================================
+    // COLLECTION 8: /expenses/{expenseId} (Admin Exclusive)
+    // =========================================================================
+    match /expenses/{expenseId} {
+      allow get: if isValidId(expenseId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(expenseId) &&
+        isValidExpense(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerified() &&
+        isValidId(expenseId) &&
+        isValidExpense(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        isAdmin();
+
+      allow delete: if isValidId(expenseId) && isAdmin();
+    }
+
+    // =========================================================================
+    // COLLECTION 9: /concepts/{conceptId} (Income/Expense Catalog)
+    // =========================================================================
+    match /concepts/{conceptId} {
+      allow get: if isValidId(conceptId) && (
+        isAdmin() ||
+        (isVerified() && existing().type == 'income')
+      );
+      allow list: if isAdmin() || (isVerified() && existing().type == 'income');
+
+      allow create: if isVerified() &&
+        isValidId(conceptId) &&
+        isValidConcept(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+
+      allow update: if false;
+      allow delete: if isValidId(conceptId) && isAdmin();
+    }
+
+    // =========================================================================
+    // COLLECTION 10: /visitors/{visitorId} (Owner, Guard, or Admin)
+    // =========================================================================
+    match /visitors/{visitorId} {
+      allow get: if isValidId(visitorId) && (
+        isAdmin() ||
+        isGuard() ||
+        (isVerified() && (existing().residentId == request.auth.uid || existing().residentEmail == authEmail()))
+      );
+      allow list: if isAdmin() || isGuard() || (
+        isVerified() && (existing().residentId == request.auth.uid || existing().residentEmail == authEmail())
+      );
+
+      allow create: if isVerified() &&
+        isValidId(visitorId) &&
+        isValidVisitor(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isGuard() &&
+            (!('guardId' in incoming()) || incoming().guardId == request.auth.uid)
+          ) ||
+          (
+            incoming().residentId == request.auth.uid &&
+            incoming().residentEmail == authEmail() &&
+            (!('exitAt' in incoming()) || incoming().exitAt == null) &&
+            exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          )
+        );
+
+      allow update: if isVerified() &&
+        isValidId(visitorId) &&
+        isValidVisitor(incoming()) &&
+        incoming().residentId == existing().residentId &&
+        incoming().residentEmail == existing().residentEmail &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            // Terminal State Lock: once exitAt is recorded, guard cannot re-edit
+            isGuard() &&
+            (!('exitAt' in existing()) || existing().exitAt == null) &&
+            incoming().exitAt is string &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['exitAt', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(visitorId) && (
+        isAdmin() ||
+        (
+          isVerified() &&
+          (existing().residentId == request.auth.uid || existing().residentEmail == authEmail()) &&
+          (!('exitAt' in existing()) || existing().exitAt == null)
+        )
+      );
+    }
+
+    // =========================================================================
+    // COLLECTION 11: /reports/{reportId} (Guard Own + Admin All)
+    // =========================================================================
+    match /reports/{reportId} {
+      allow get: if isValidId(reportId) && (
+        isAdmin() ||
+        (isVerified() && existing().createdBy == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isVerified() && existing().createdBy == request.auth.uid);
+
+      allow create: if isVerified() &&
+        isValidId(reportId) &&
+        isValidReport(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isGuard() &&
+            incoming().status == 'pending' &&
+            incoming().authorRole == 'guard'
+          )
+        );
+
+      allow update: if isVerified() &&
+        isValidId(reportId) &&
+        isValidReport(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow delete: if isValidId(reportId) && isAdmin();
+    }
+
+    // =========================================================================
+    // COLLECTION 12: /settings/{settingId} (Non-PII Treasury Signature & Config)
+    // =========================================================================
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && (
+        isAdmin() ||
+        (settingId == 'treasury' && isCondoMember())
+      );
+      allow list: if isAdmin();
+
+      allow create, update: if isVerified() &&
+        settingId == 'treasury' &&
+        isValidTreasurySettings(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow delete: if false;
+    }
+  }
+}

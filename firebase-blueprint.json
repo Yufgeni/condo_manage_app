@@ -1,0 +1,745 @@
+{
+  "entities": {
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Trusted RBAC document granting condominium administrator privileges to a Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the administrator."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200,
+          "description": "Verified lowercase administrator email."
+        },
+        "grantedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the administrator who granted the role."
+        },
+        "invitationId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Optional invitation key used when claiming an admin invitation."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted."
+        }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt"]
+    },
+    "Invitation": {
+      "title": "Invitation",
+      "description": "Admin-created pre-registration record keyed by deterministic email key so users claim their exact assigned role with zero duplicates.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200,
+          "description": "Normalized lowercase authorized email."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Given name assigned by administrator."
+        },
+        "lastName": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Family name assigned by administrator."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "resident", "guard"],
+          "description": "Role strictly assigned by administrator."
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Optional contact phone."
+        },
+        "unitNumber": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Assigned unit number for resident or resident-admin."
+        },
+        "shift": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Assigned shift for guard users."
+        },
+        "livesInCondo": {
+          "type": "boolean",
+          "description": "Whether the user resides in the condominium."
+        },
+        "isTreasurer": {
+          "type": "boolean",
+          "description": "Whether an admin user is authorized as Treasurer."
+        },
+        "isOnDuty": {
+          "type": "boolean",
+          "description": "Initial duty status for guard users."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "claimed"],
+          "description": "Pending before first sign-in; claimed once bound to a Firebase Auth UID."
+        },
+        "claimedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID that claimed this invitation, or null while pending."
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Admin UID who created the profile."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["email", "name", "lastName", "role", "livesInCondo", "isTreasurer", "isOnDuty", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile, RBAC flags, and single active session token for Privada Acacias members.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching document ID."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200,
+          "description": "Normalized lowercase user email address (PII)."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Given name."
+        },
+        "lastName": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Family name."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "resident", "guard"],
+          "description": "Application role assigned by administrator."
+        },
+        "isOnDuty": {
+          "type": "boolean",
+          "description": "Whether a guard user is currently on shift."
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Contact phone number (PII)."
+        },
+        "unitNumber": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Residential unit number (e.g., A-101)."
+        },
+        "livesInCondo": {
+          "type": "boolean",
+          "description": "Whether the user resides in a condo unit."
+        },
+        "isTreasurer": {
+          "type": "boolean",
+          "description": "Whether an admin user is authorized as Treasurer."
+        },
+        "signatureUrl": {
+          "type": "string",
+          "maxLength": 250000,
+          "description": "Compact data URL or HTTPS URL for the Treasurer's digital signature."
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 2048,
+          "description": "Optional profile photo URL."
+        },
+        "invitationId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Deterministic email key of the claimed invitation."
+        },
+        "profileDocId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Linked residents or guards document ID."
+        },
+        "activeSessionId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Single active client session token to prevent concurrent duplicate sessions."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated."
+        }
+      },
+      "required": ["uid", "email", "name", "lastName", "role", "isOnDuty", "livesInCondo", "isTreasurer", "createdAt", "updatedAt"]
+    },
+    "Resident": {
+      "title": "Resident",
+      "description": "Resident unit record including contact phone and registered vehicles for gate verification.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner user ID (pre-registration key before first sign-in, Firebase UID after claim)."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Full display name of resident."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200,
+          "description": "Normalized lowercase resident email address (PII)."
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Resident contact phone (PII)."
+        },
+        "unitNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30,
+          "description": "Residential unit identifier."
+        },
+        "cars": {
+          "type": "array",
+          "description": "Bounded list (max 5) of registered vehicles with brand, year, color, and plates."
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 2048,
+          "description": "Optional resident photo URL."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["userId", "name", "email", "phone", "unitNumber", "cars", "createdAt", "updatedAt"]
+    },
+    "DirectoryEntry": {
+      "title": "DirectoryEntry",
+      "description": "Non-PII neighbor directory record visible to verified condominium members.",
+      "type": "object",
+      "properties": {
+        "residentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Associated resident document ID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Neighbor display name."
+        },
+        "unitNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30,
+          "description": "Residential unit identifier."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["residentId", "name", "unitNumber", "updatedAt"]
+    },
+    "Guard": {
+      "title": "Guard",
+      "description": "Security guard shift profile for gatehouse operations (no personal email stored).",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Associated guard user ID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Guard full name."
+        },
+        "workPhone": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Gatehouse duty phone number."
+        },
+        "shift": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Shift schedule label (e.g., Diurno, Nocturno)."
+        },
+        "isOnDuty": {
+          "type": "boolean",
+          "description": "Whether the guard is currently on active duty."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["userId", "name", "workPhone", "shift", "isOnDuty", "createdAt", "updatedAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Maintenance fee or condominium income payment record.",
+      "type": "object",
+      "properties": {
+        "residentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Resident ID who made or owns the payment."
+        },
+        "residentEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200,
+          "description": "Normalized lowercase resident email linking pre-claimed and active records."
+        },
+        "residentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Display name of the resident."
+        },
+        "residentPhone": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Optional phone for WhatsApp receipt delivery."
+        },
+        "amount": {
+          "type": "number",
+          "description": "Payment amount in MXN (must be > 0 and <= 1000000)."
+        },
+        "month": {
+          "type": "string",
+          "enum": ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"],
+          "description": "Billing month in Spanish."
+        },
+        "year": {
+          "type": "string",
+          "maxLength": 4,
+          "pattern": "^20[2-9][0-9]$",
+          "description": "4-digit billing year."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "paid"],
+          "description": "Approval state; paid is terminal for non-admins."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Method such as Transferencia or Efectivo."
+        },
+        "receiptUrl": {
+          "type": "string",
+          "maxLength": 250000,
+          "description": "Optional compressed payment proof data URL or HTTPS URL."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Concept or payment notes."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["residentId", "residentEmail", "residentName", "amount", "month", "year", "status", "paymentMethod", "createdAt", "updatedAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Condominium treasury expense record managed by administrators.",
+      "type": "object",
+      "properties": {
+        "concept": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Expense category or concept."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Optional detailed note."
+        },
+        "amount": {
+          "type": "number",
+          "description": "Expense amount in MXN (> 0 and <= 1000000)."
+        },
+        "month": {
+          "type": "string",
+          "enum": ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"],
+          "description": "Accounting month."
+        },
+        "year": {
+          "type": "integer",
+          "description": "Accounting year (2020-2099)."
+        },
+        "expenseDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "Date string YYYY-MM-DD."
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Admin UID who recorded the expense."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["concept", "amount", "month", "year", "expenseDate", "createdBy", "createdAt"]
+    },
+    "Concept": {
+      "title": "Concept",
+      "description": "Reusable financial concept for income or expense forms.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Concept display label."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["income", "expense"],
+          "description": "Whether concept applies to income or expenses."
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Admin UID who created the concept."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["name", "type", "createdBy", "createdAt"]
+    },
+    "Visitor": {
+      "title": "Visitor",
+      "description": "Visitor access entry and exit log.",
+      "type": "object",
+      "properties": {
+        "residentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Host resident ID."
+        },
+        "residentEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200,
+          "description": "Normalized lowercase email of the host resident."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Visitor full name."
+        },
+        "carBrand": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Vehicle brand or Peatonal."
+        },
+        "carModel": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Vehicle model."
+        },
+        "carColor": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Vehicle color."
+        },
+        "carPlates": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Vehicle license plates or N/A."
+        },
+        "entryAt": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "ISO timestamp of visitor entry."
+        },
+        "exitAt": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "ISO timestamp of visitor exit, or null while inside."
+        },
+        "guardId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Optional guard UID who logged the entry."
+        },
+        "guardName": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Optional guard name."
+        },
+        "idImageUrl": {
+          "type": "string",
+          "maxLength": 250000,
+          "description": "Optional compressed ID photo."
+        },
+        "comments": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional gatehouse notes."
+        },
+        "unitNumber": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Host unit number."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["residentId", "residentEmail", "name", "carBrand", "carModel", "carColor", "carPlates", "entryAt", "createdAt", "updatedAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Operational or security incident report.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Short incident title."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1500,
+          "description": "Detailed incident description."
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 250000,
+          "description": "Optional compressed evidence photo."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "resolved"],
+          "description": "Incident resolution state."
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Author UID."
+        },
+        "authorRole": {
+          "type": "string",
+          "enum": ["admin", "resident", "guard"],
+          "description": "Role of the report author."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["title", "description", "status", "createdBy", "authorRole", "createdAt", "updatedAt"]
+    },
+    "TreasurySettings": {
+      "title": "TreasurySettings",
+      "description": "Non-PII public treasury signature and association settings used on official receipts.",
+      "type": "object",
+      "properties": {
+        "treasurerUserId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the current Treasurer."
+        },
+        "treasurerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Public display name printed under the Treasurer signature."
+        },
+        "signatureUrl": {
+          "type": "string",
+          "maxLength": 250000,
+          "description": "Compact signature image data URL for official receipts."
+        },
+        "associationName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Legal association name printed on receipts."
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of admin who last updated treasury settings."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["treasurerUserId", "treasurerName", "associationName", "updatedBy", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "Trusted administrator role grants keyed by Firebase Auth UID."
+    },
+    "/invitations/{emailKey}": {
+      "schema": { "$ref": "#/entities/Invitation" },
+      "description": "Admin-assigned pre-registrations keyed deterministically by lowercase email."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private member account profiles, roles, and single active session ID."
+    },
+    "/residents/{residentId}": {
+      "schema": { "$ref": "#/entities/Resident" },
+      "description": "Resident unit contact and vehicle records for Admin, Guard, and owner."
+    },
+    "/directory/{residentId}": {
+      "schema": { "$ref": "#/entities/DirectoryEntry" },
+      "description": "Non-PII neighbor directory (name and unit only) readable by verified members."
+    },
+    "/guards/{guardId}": {
+      "schema": { "$ref": "#/entities/Guard" },
+      "description": "Security guard shift roster and gatehouse contact information."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Maintenance payments and receipts scoped to resident owner or Admin."
+    },
+    "/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Condominium expense ledger managed exclusively by Admin."
+    },
+    "/concepts/{conceptId}": {
+      "schema": { "$ref": "#/entities/Concept" },
+      "description": "Reusable income and expense concepts."
+    },
+    "/visitors/{visitorId}": {
+      "schema": { "$ref": "#/entities/Visitor" },
+      "description": "Visitor entry/exit access logs scoped to resident owner, Guard, or Admin."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Incident reports created by Guard or Admin."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/TreasurySettings" },
+      "description": "Non-PII condominium treasury signature metadata (settings/treasury)."
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Condominio App",
+  "description": "Aplicación para la gestión de un condominio con perfiles de administrador, residente y vigilante.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
